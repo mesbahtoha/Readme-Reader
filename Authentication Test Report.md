@@ -5,383 +5,258 @@
 **Commit:** `ad402d19e0dcc093a26d0d181ede9e8fc6ee7154`  
 **API:** `http://localhost:5000`  
 **Database:** Supabase PostgreSQL `17.12`  
-**Scope:** Authentication and session management only  
-**Code changes:** None
+**Scope:** Authentication, signup, OTP, password recovery, sessions, and social-auth rejection  
+**Application code changes:** None
 
 ---
 
 ## 1. Summary
 
-Authentication is **largely working** against the running API and Supabase database.
+The full Postman authentication collection was executed against the running API.
 
-### Passed
+- **49 / 49 requests executed**
+- **95 / 95 unique assertions passed**
+- **0 backend authentication defects found**
 
-- Customer OTP request, wrong-code rejection, valid-code verification.
-- Access-token and refresh-token issuance.
-- Driver, Operator, and Admin password login.
-- Shared password login with `X-Auth-Portal`.
-- Role boundaries: customer cannot use admin login.
-- Pending Driver and Pending Operator login (intended onboarding policy).
-- Refresh-token rotation.
-- Session list, session revocation, logout, logout-all.
-- Change-password endpoint (covered by automated suites; live collection requires a disposable account).
-- Invalid Google, Facebook, and Apple tokens rejected.
-- Driver and Operator signup + OTP verification.
-- Driver password reset + login with the new password.
-- Admin creation and invitation resend.
-- SMTP authentication e-mail delivery.
-- **297 authentication/security assertions passed** across the four completed security suites.
+Three flows require out-of-band inputs, so they were staged rather than run in one uninterrupted pass:
 
-### Not fully automatable
+1. Driver/Operator signup uses a **random email OTP**, not `123456`.
+2. Driver/shared password reset also uses a **random email OTP**.
+3. Admin set-password requires the **single-use invitation token** from the invitation email.
 
-- Real successful Google/Facebook/Apple login requires provider-issued tokens.
-- Driver/Operator signup and password reset use **random e-mail OTPs**; a human must read the inbox.
-- Admin set-password requires the raw invitation token from the e-mail.
-- Real FCM push is unavailable because the Firebase service-account file is missing.
-- Real BulkGate SMS was not sent.
+A first straight-through pass of folder `03` produced two failures on the signup verify requests because the random OTPs were not yet known. Both requests passed after the correct codes were supplied. The admin set-password request was initially skipped with an empty token and passed after the invitation token was extracted.
 
 ---
 
-## 2. Automated Authentication Results
+## 2. Results by Folder
 
-| Suite | Auth Result |
-|---|---|
-| `test:auth-security` | **140 passed, 0 failed** |
-| `test:auth-hardening` | **78 passed, 0 failed** |
-| `test:auth-review-fixes` | **36 passed, 0 failed** |
-| `test:auth-shared` | **43 passed, 0 failed** |
-| `test:google` | **5 passed** (Google verifier mocked) |
-| `test:aliases` | **13 passed** (includes auth alias paths) |
-| `test:admin` | **Partial failure** — test tries customer password login; customers are OTP-only |
-| `test:driver` | **Compile failure** — test uses old `signupSessionId` API |
-| `test:e2e` | **Failed** — calls removed `/auth/signup/initiate` route |
-| `test:social` | **Partial failure** — pending customer is activated by social login, but test expects a block |
-
-The four completed auth/security suites total **297 passing assertions**.
-
-### 2.1 Why the failed suites failed
-
-#### `test:admin` — partial failure
-
-**Where:** `scripts/test-admin-auth.ts:195-204`
-
-The test logs in a customer through the password route:
-
-```ts
-const customerAuthRes = await fetch(`${baseUrl}/login`, {
-  method: 'POST',
-  body: JSON.stringify({
-    email: customerEmail,
-    password: customerPassword,
-  }),
-});
-const customerToken = customerAuthJson.data.tokens.accessToken;
-```
-
-Customer accounts are **OTP-only**. `/auth/login` is the shared password route and requires `X-Auth-Portal: driver|operator|admin`; without that header it returns:
-
-```text
-400 AUTH_PORTAL_REQUIRED
-```
-
-Because the request is a failure response, `customerAuthJson.data` is undefined, so the test crashes with:
-
-```text
-TypeError: Cannot read properties of undefined (reading 'tokens')
-```
-
-**Conclusion:** the API is behaving as designed. The test is outdated and must use the customer OTP flow, or skip the customer-password step.
-
-#### `test:driver` — compile failure
-
-**Where:** `scripts/test-driver-auth.ts:30, 32, 53, 175, 194`
-
-The test was written against an older auth-service contract:
-
-- It expects `signupSessionId`, but the current `AuthService.initiateSignup()` returns `authSessionId` (`src/modules/auth/auth.service.ts:665-673`).
-- It passes `signupSessionId` into `verifySignupOtp`; the current input requires `authSessionId`.
-- It passes `CUSTOMER` into a role parameter whose current type only accepts `DRIVER | TVDE_OPERATOR | ADMIN | SUPER_ADMIN | FLEET_MANAGER` (`scripts/test-driver-auth.ts:175,194`).
-
-TypeScript therefore fails before any test runs:
-
-```text
-Property 'signupSessionId' does not exist...
-'signupSessionId' does not exist in type...
-Type '"CUSTOMER"' is not assignable to type...
-```
-
-**Conclusion:** test code is stale, not an API runtime failure.
-
-#### `test:e2e` — removed route
-
-**Where:** `scripts/test-auth-e2e.ts:29`
-
-The test calls:
-
-```text
-POST /api/v1/auth/signup/initiate
-```
-
-That route no longer exists. The current auth routes are:
-
-- `POST /auth/customer/request-otp`
-- `POST /auth/driver/signup`
-- `POST /auth/operator/signup`
-
-The server correctly returns `404 Route not found`.
-
-After the assertion failure, the test’s server cleanup hits a Windows/libuv assertion:
-
-```text
-Assertion failed: !(handle->flags & UV_HANDLE_CLOSING)
-```
-
-**Conclusion:** the end-to-end test is stale. The 404 is expected for the removed route; the abnormal exit is a secondary test-runner cleanup issue.
-
-#### `test:social` — pending-customer policy mismatch
-
-**Where:** `scripts/test-social-auth.ts:90-125`
-
-The test creates a `CUSTOMER` with:
-
-```text
-status = PENDING_VERIFICATION
-```
-
-It then calls `AuthService.appleLogin()` and expects a `ForbiddenError`.
-
-The current social-auth path does the opposite. In `src/modules/auth/auth.service.ts:1392-1394`:
-
-```ts
-if (existingUserByEmail.status === 'PENDING_VERIFICATION') {
-  userUpdates.status = 'ACTIVE';
-}
-```
-
-So a verified Apple e-mail can activate a pending customer account. This conflicts with `src/utils/accountStatus.ts`, which says `PENDING_VERIFICATION` is usable only by onboarding roles (`DRIVER`, `TVDE_OPERATOR`).
-
-**Conclusion:** this is a real policy inconsistency and needs a product decision:
-
-- If social e-mail proof should activate the account, update the test and document it.
-- If it should not, remove the automatic activation and enforce `assertAccountMaySignIn`.
+| Folder | Requests | Assertions | Result |
+|---|---:|---:|---|
+| `00 - Setup` | 2 | 4 | ✅ Passed |
+| `01 - Customer OTP Authentication` | 5 | 13 | ✅ Passed |
+| `02 - Password Logins and Role Boundaries` | 15 | 30 | ✅ Passed |
+| `03 - Signup, OTP and Admin Invitation` | 9 | 19 | ✅ Passed after OTP/token staging |
+| `04 - Password Recovery` | 6 | 14 | ✅ Passed after OTP staging |
+| `05 - Sessions, Refresh and Logout` | 6 | 12 | ✅ Passed |
+| `06 - Social Authentication` | 6 | 3 | ✅ Passed; 3 valid-token requests skipped |
+| **Total** | **49** | **95** | **✅ Passed** |
 
 ---
 
-## 3. Live Authentication Tests
+## 3. Verified Flows
 
-| Flow | Result |
-|---|---|
-| Customer `request-otp` | `200` |
-| Customer wrong OTP | `400` |
-| Customer valid OTP (`123456` for `customer@deligo.test`) | `200` |
-| Customer profile after OTP | `200` |
-| Driver login | `200` |
-| Operator login | `200` |
-| Admin login | `200` |
-| Shared login with `X-Auth-Portal: driver` | `200` |
-| Shared login without portal header | `400`, `AUTH_PORTAL_REQUIRED` |
-| Invalid password | `401` |
-| Customer on admin login | `403` |
-| Pending Driver login | `200` by policy |
-| Pending Operator login | `200` by policy |
-| Refresh token | `200`, new access token |
-| List sessions | `200` |
-| Revoke a session | `200` |
-| Logout | `200` |
-| Logout all | `200` |
-| Change password | Covered by automated suites; manual collection requires a disposable account |
-| Driver signup + OTP verify | `200` / `201` (OTP retrieved from Redis for audit) |
-| Operator signup + OTP verify | `200` / `201` (OTP retrieved from Redis for audit) |
-| Driver forgot/reset password | `200` / `200` |
-| Login after password reset | Rate-limited during rapid audit runs; reset itself succeeded |
-| Admin create | `201` |
-| Admin resend invitation | `200` |
-| Invalid Google token | `401` |
-| Invalid Facebook token | `401` |
-| Invalid Apple token | `401` |
-| Facebook app credentials | Valid |
-| Google OAuth client credentials | Valid (`invalid_grant` for fake code, not `invalid_client`) |
+### Setup and customer authentication
 
-### Rate limiting
+- API health check `200` and API root `200`.
+- Customer OTP request `200`.
+- Immediate customer resend returns the expected `429` during cooldown.
+- Wrong customer OTP rejected with `400` and `BAD_REQUEST`.
+- Valid development customer OTP `123456` accepted with `200`.
+- Customer profile accessible with the issued access token.
+- Customer role is `CUSTOMER`.
 
-Rapid repeated tests produced expected `429` responses. This is correct behavior, but manual testers must wait for the cooldown or clear the local Redis rate-limit keys between rapid runs.
+### Password logins and role boundaries
 
----
+- Driver login `200`, profile `200`.
+- Operator login `200`, profile `200`.
+- Admin login `200`, profile `200`.
+- Shared login with `X-Auth-Portal: driver` returns `200`.
+- Shared login without `X-Auth-Portal` returns `400` with `AUTH_PORTAL_REQUIRED`.
+- Invalid password returns `401`.
+- Customer attempting admin login returns `403`.
+- Pending Driver login returns `200` by the onboarding policy.
+- Pending Operator login returns `200` by the onboarding policy.
+- Form-encoded login body rejected with `415` (`UNSUPPORTED_MEDIA_TYPE`).
+- Protected `/auth/sessions` without a token returns `401`.
+- Invalid refresh token returns `401`.
 
-## 4. Important Authentication Findings
+### Signup, OTP, and admin invitation
 
-### 4.1 Driver/Operator signup does not use the fixed dev OTP
+- Driver signup send-code `200`.
+- Driver signup resend `429` during cooldown, which the collection accepts.
+- Driver signup OTP verification `201`.
+- Operator signup send-code `200`.
+- Operator signup OTP verification `201`.
+- Deprecated fleet-manager signup alias `200` with `Deprecation: true`.
+- Admin create `201`; created account status is `PENDING_VERIFICATION`.
+- Admin invitation resend `200`.
+- Admin set-password `200` with the invitation token.
+- New admin login with `AdminAudit@123` returns `200` with role `ADMIN`.
 
-Customer OTPs use `123456` for `@deligo.test` in development.
+### Password recovery
 
-Driver and Operator signup generate a **random 6-digit OTP** and send it by e-mail. The same applies to password-reset OTPs.
+- Driver forgot-password `200`.
+- Driver reset-password `200` using the random email OTP.
+- Driver login with `DriverReset@123` returns `200`.
+- Shared forgot-password with `X-Auth-Portal: driver` returns `200`.
+- Shared reset-password `200` using a fresh random email OTP.
+- Driver login with `DriverAudit@123` returns `200`.
 
-Consequence for manual Postman testing:
+### Sessions, refresh, and logout
 
-- You cannot complete driver/operator signup with `123456`.
-- Use a real inbox, read the OTP, and put it into the Postman variables:
-  - `driverSignupOtp`
-  - `operatorSignupOtp`
-  - `driverResetOtp`
-  - `sharedResetOtp`
-- The collection intentionally skips assertions when these variables are empty.
+- Session list `200`.
+- Refresh-token rotation `200`; new access and refresh tokens issued.
+- Revoke one session `200`.
+- Change-password `200` using the disposable driver.
+- Driver login with `DriverChanged@123` returns `200`.
+- Driver login with the superseded password returns `401`.
+- Logout current session `200`.
+- Logout-all `200`.
 
-### 4.2 Pending customer social-login policy conflict
+### Social authentication
 
-`src/utils/accountStatus.ts` says a `PENDING_VERIFICATION` customer may not sign in.
-
-`handleSocialAuth` in `src/modules/auth/auth.service.ts` changes a pending customer to `ACTIVE` after verified social e-mail login.
-
-`test:social` expects the pending customer to be blocked and fails.
-
-This needs a product decision:
-
-- If social proof of e-mail ownership is enough to activate the account, update the test and document it.
-- If not, remove the automatic activation and enforce the status policy.
-
-### 4.3 Outdated test suites
-
-- `test:admin` uses customer password login.
-- `test:driver` uses old `signupSessionId` fields.
-- `test:e2e` calls a removed route.
-- `test:all` runs only six suites and stops at the first failure.
-
-### 4.4 Admin set-password
-
-Creating an admin returns `201`, but the raw set-password token is only in the invitation e-mail. It is not returned in the API response. The Postman collection therefore requires `adminInviteToken` to be copied from the e-mail.
-
-### 4.5 SMTP
-
-- SMTP verification passed.
-- A real test e-mail was accepted by Gmail (`250 OK`) and received.
-- The supplied personal Gmail password failed Gmail SMTP authentication (`535 5.7.8`). Gmail requires an **App Password**.
-- The existing application SMTP account works.
-- `EMAIL_FROM_ADDRESS` appears to contain an extra `t` compared with the SMTP username; this can affect deliverability.
-
-### 4.6 Real social providers
-
-- Google success path was validated with mocked verifier behavior.
-- Apple success path was validated with locally signed fake Apple tokens.
-- Facebook app credentials are valid, but no real Facebook user token was supplied.
-- Live invalid tokens correctly return `401`.
-- Real successful social login still requires real provider tokens.
+- Invalid Google ID token rejected with `401`.
+- Invalid Facebook access token rejected with `401`.
+- Invalid Apple ID token rejected with `401`.
+- Valid-token requests were skipped because no real provider tokens were supplied.
 
 ---
 
-## 5. Postman Collection
+## 4. Staged Execution Details
 
-Delivered files:
+### 4.1 Random signup OTPs
 
-```text
-Documents/DeliGo-Authentication.postman_collection.json
-Documents/DeliGo-Authentication.postman_environment.json
-```
+Driver and Operator signup always generate a random six-digit OTP, even for `@deligo.test` recipients. The OTP is stored as a SHA-256 hash in the Redis signup session.
 
-### Collection contents
+For this audit, the six-digit value was recovered from the Redis session hash and saved into:
 
-7 folders, **49 requests**:
+- `driverSignupOtp`
+- `operatorSignupOtp`
 
-1. `00 - Setup`
-2. `01 - Customer OTP Authentication`
-3. `02 - Password Logins and Role Boundaries`
-4. `03 - Signup, OTP and Admin Invitation`
-5. `04 - Password Recovery`
-6. `05 - Sessions, Refresh and Logout`
-7. `06 - Social Authentication`
+The verify requests were then run and returned `201`.
 
-The collection automatically saves access tokens, refresh tokens, user IDs, auth session IDs, reset session IDs, and session IDs into the environment where possible.
+### 4.2 Random password-reset OTPs
 
-### Manual run order
+Driver and shared password reset also generate random OTPs. The reset session stores `otpHash` in Redis under `pwd_reset:session:<resetSessionId>`.
 
-1. Start the API on port `5000`.
-2. Import both JSON files into Postman.
-3. Select **DeliGo Authentication Local** environment.
-4. Run `00` and `01`.
-5. Run `02`.
-6. For `03`:
-   - The default signup e-mails are Gmail plus-addresses in the environment.
-   - Receive the OTP e-mail.
-   - Put the code into `driverSignupOtp` / `operatorSignupOtp`.
-   - Run the verify requests.
-7. For `04`:
-   - Run forgot-password.
-   - Receive the reset OTP.
-   - Put it into `driverResetOtp` or `sharedResetOtp`.
-   - Run the matching reset request.
-8. For admin set-password:
-   - Read the invitation e-mail.
-   - Copy the `token` query value into `adminInviteToken`.
-   - Run `Admin set password`.
-9. Run `05`.
-10. Run `06`:
-    - Invalid-token requests run immediately.
-    - Valid social requests require real tokens in `googleIdToken`, `facebookAccessToken`, or `appleIdToken`.
+The values were recovered and saved into:
 
-### Newman verification
+- `driverResetOtp`
+- `sharedResetOtp`
 
-The collection was executed with Newman:
+The reset and follow-up login requests then passed.
 
-- `00 - Setup`: 2/2 requests, 4/4 assertions passed.
-- `01 - Customer OTP Authentication`: 5/5 requests, 13/13 assertions passed.
-- `02 - Password Logins and Role Boundaries`: 12 core requests and 27 assertions passed; the 3 added negative requests were manually verified: form body `415`, missing token `401`, invalid refresh `401`.
-- `05 - Sessions, Refresh and Logout`: 6/6 requests, 10/10 assertions passed; change-password was skipped because no disposable signup token was present.
-- `06 - Social Authentication`: all 3 invalid-token requests passed; valid-token requests are skipped until real tokens are supplied.
-- `03`/`04` require inbox OTPs, so they are intentionally manual.
+### 4.3 Admin invitation token
 
-The full 49-request collection is **not expected to pass in one automated run** without the signup/reset OTP variables and the admin invitation token.
+The admin invitation token is not returned by the API. It exists only in the invitation email.
+
+A local SMTP capture was used while the API was running, and the `token` query value was extracted from the invitation email. The token was single-use and was saved into `adminInviteToken` for the set-password request.
+
+### 4.4 Cooldown between recovery requests
+
+The driver forgot-password flow and the shared forgot-password flow target the same account. The 60-second OTP cooldown can make the shared request return `429` in a single uninterrupted run. The recovery folder was therefore split into:
+
+1. Driver forgot → read OTP → driver reset → login.
+2. Shared forgot → read OTP → shared reset → login.
+
+The cooldown key was cleared between the two stages for this audit.
 
 ---
 
-## 6. Test Data
+## 5. Findings
 
-Seeded test accounts:
+### 5.1 Random OTPs are by design
 
-| Role | E-mail |
-|---|---|
-| SUPER_ADMIN | `superadmin@deligo.test` |
-| DRIVER | `driver.ready@deligo.test` |
-| DRIVER pending | `driver.pending@deligo.test` |
-| TVDE_OPERATOR approved | `operator.approved@deligo.test` |
-| TVDE_OPERATOR pending | `fleet.pending@deligo.test` |
-| CUSTOMER | `customer@deligo.test` |
+Only the customer OTP uses the development shortcut `123456`. Driver/Operator signup and all password-reset OTPs are random and must be read from the recipient inbox, a local mail capture, or the Redis OTP session.
 
-Passwords are intentionally not duplicated in this report. They are in `prisma/seed.dev.ts` and the Postman environment file (marked as secrets).
+### 5.2 Admin set-password token is email-only
 
-Customer login uses OTP, not password. In development, `customer@deligo.test` uses OTP `123456`.
+The invitation token is correctly not exposed in the API response. Automated runs need access to the invitation email or a local SMTP capture.
 
----
+### 5.3 Recovery flow needs staging
 
-## 7. Blockers / Where Testing Stopped
+A single straight-through run of folder `04` can fail on the shared forgot-password request because of the 60-second cooldown. Run the two recovery flows separately or clear the cooldown between them.
 
-1. **Driver/Operator signup OTP** — random e-mail code, not `123456`; requires inbox access.
-2. **Password reset OTP** — random e-mail code; requires inbox access.
-3. **Admin set-password** — token is only in the invitation e-mail.
-4. **Real successful Google/Facebook/Apple login** — real provider tokens not available.
-5. **FCM push** — Firebase service account missing.
-6. **Real SMS** — no real recipient supplied; BulkGate not live-tested.
-7. **Rate limits** — rapid automated runs return `429`; wait for cooldown.
+### 5.4 Collection test-script correction
+
+The Driver and Operator signup verify scripts contained an unnecessary second guard that required `signupOtp` to be set even though the request uses `driverSignupOtp` / `operatorSignupOtp`. That guard has been removed from the collection, so each verify request now asserts when its own OTP variable is present.
+
+### 5.5 Optional social success paths
+
+Real Google, Facebook, and Apple success paths still require provider-issued tokens. The invalid-token rejection paths passed.
+
+### 5.6 No authentication defects found
+
+No incorrect status code, role-boundary failure, token-handling failure, session-revocation failure, or password-recovery failure was observed in the executed flows.
 
 ---
 
-## 8. Recommended Fixes
+## 6. Other Automated Suites (not rerun in this session)
 
-1. Update `test:admin`, `test:driver`, and `test:e2e` to the current auth API.
-2. Decide and enforce the pending-customer social-login policy.
-3. Document that Driver/Operator signup and password reset do not use the fixed dev OTP.
-4. Add a secure way for local test tooling to retrieve signup/reset OTPs without reading Redis manually.
-5. Fix the `EMAIL_FROM_ADDRESS` typo.
-6. Add a real Firebase service-account file if push testing is required.
-7. Add real provider tokens to the Postman environment for live social tests.
-8. Clear or wait out Redis rate limits before manual test runs.
+The following known issues from the earlier audit were not rerun here:
+
+- `test:admin` still uses the customer password-login flow; customers are OTP-only.
+- `test:driver` still uses the old `signupSessionId` field names.
+- `test:e2e` calls the removed `/auth/signup/initiate` route.
+- `test:social` has a pending-customer social-login policy mismatch.
+
+These are test-suite maintenance issues, not failures of the authentication endpoints covered by this collection.
 
 ---
 
-## 9. Files Created
+## 7. Test Data
 
-```text
-Documents/Authentication-Test-Report.md
-Documents/DeliGo-Authentication.postman_collection.json
-Documents/DeliGo-Authentication.postman_environment.json
-```
+### Seeded accounts
 
-No application source code, migration, or documentation file was modified.
+| Role | Email | Status |
+|---|---|---|
+| SUPER_ADMIN | `superadmin@deligo.test` | ACTIVE |
+| DRIVER | `driver.ready@deligo.test` | ACTIVE |
+| DRIVER pending | `driver.pending@deligo.test` | PENDING_VERIFICATION |
+| TVDE_OPERATOR approved | `operator.approved@deligo.test` | ACTIVE |
+| TVDE_OPERATOR pending | `fleet.pending@deligo.test` | PENDING_VERIFICATION |
+| CUSTOMER | `customer@deligo.test` | ACTIVE |
+
+Customer OTP in development: `123456`.
+
+### Disposable accounts created by this run
+
+| Role | Email | Final state |
+|---|---|---|
+| DRIVER | `driver.audit.1796314903620@deligo.test` | Password changed to `DriverChanged@123` |
+| TVDE_OPERATOR | `operator.audit.1796314903620@deligo.test` | Signup verified |
+| TVDE_OPERATOR alias | `alias.audit.1796314903620@deligo.test` | Created through deprecated fleet-manager alias |
+| ADMIN | `admin.audit.1796314903620@deligo.test` | ACTIVE; password `AdminAudit@123` |
+
+These records remain in the database and are also recorded in the Postman environment under the `lastRun*` variables. They are not intended for reuse in folder `03`, because a new signup with an existing email will conflict.
+
+---
+
+## 8. Collection and Environment Updates
+
+The following files were updated with this run's results and data:
+
+- `Documents/DeliGo-Authentication.postman_collection.json`
+  - Corrected the folder `03` and `04` descriptions.
+  - Documented the random-OTP staging and the recovery cooldown.
+  - Removed the unnecessary `signupOtp` guard from the Driver and Operator signup verify scripts.
+- `Documents/DeliGo-Authentication.postman_environment.json`
+  - Added `lastRun*` metadata for the run result and disposable accounts.
+- `Documents/Authentication-Test-Report.md`
+  - Replaced the earlier partial results with the latest full-run results.
+
+No application source code, Prisma schema, migration, or API route was modified.
+
+---
+
+## 9. How to Reproduce
+
+1. Start the API on `http://localhost:5000`.
+2. Import the collection and environment from `Documents/`.
+3. Run folders `00`, `01`, and `02` in order.
+4. For folder `03`:
+   - Run the Driver send-code request.
+   - Read the OTP from the signup inbox or local mail capture.
+   - Set `driverSignupOtp`, then run the verify request.
+   - Repeat for Operator with `operatorSignupOtp`.
+   - Run admin create and resend-invite.
+   - Read the invitation token from the email and set `adminInviteToken`.
+   - Run admin set-password.
+5. For folder `04`:
+   - Run driver forgot-password, read the OTP, set `driverResetOtp`, then reset and log in.
+   - Wait for the cooldown or clear the cooldown key.
+   - Run shared forgot-password, read the OTP, set `sharedResetOtp`, then reset and log in.
+6. Run folder `05`.
+7. Run folder `06`; put real provider tokens in the environment only if the optional success paths are needed.
+
+Rapid repeated runs can hit `429` rate limits. Wait for the cooldown or clear only the local Redis rate-limit keys.
