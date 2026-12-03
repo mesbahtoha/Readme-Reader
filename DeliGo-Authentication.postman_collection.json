@@ -1,0 +1,2766 @@
+{
+  "info": {
+    "_postman_id": "ee99f6d3-536d-41bf-a253-76cdec0e0ab7",
+    "name": "DeliGo Authentication ? Full Test Collection",
+    "description": "Full authentication test collection for DeliGo backend.\n\nStart the API on http://localhost:5000, import this collection and DeliGo-Authentication.postman_environment.json, then run folders in order.\n\nCustomer OTP: seeded customer@deligo.test uses 123456 in development.\nDriver/Operator signup and password reset: these use a RANDOM email OTP, not 123456. Read the recipient inbox and set driverSignupOtp, operatorSignupOtp, driverResetOtp, or sharedResetOtp before the matching verify/reset request. Folders 03 and 04 must therefore be run in stages: run the send-code/forgot request, read the code, set the variable, then run verify/reset.\nAdmin set-password: copy the token from the invitation email into adminInviteToken. The invitation token is single-use.\nSocial valid-token requests are optional; put a real provider token into the environment or leave it empty to skip assertions.\n\nThe collection saves access/refresh tokens and IDs automatically. Rapid repeated runs can hit 429 rate limits; wait for the cooldown. The shared forgot-password request follows the driver forgot-password request, so its 60-second cooldown can return 429 in a single run.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "00 - Setup",
+      "description": "Run these first. If health fails, the API is not running. If root fails, baseUrl is wrong.",
+      "item": [
+        {
+          "name": "Health check",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Health check: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{serverUrl}}/health",
+              "host": [
+                "{{serverUrl}}"
+              ],
+              "path": [
+                "health"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "API root",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"API root: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ""
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "01 - Customer OTP Authentication",
+      "description": "Customer accounts are OTP-only. In development, @deligo.test emails and +35191000000X phones use 123456 and do not send email/SMS.",
+      "item": [
+        {
+          "name": "Request customer sign-in code",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Request customer OTP: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "if (json && json.data) {",
+                  "  pm.test(\"authSessionId saved\", () => { pm.expect(json.data.authSessionId).to.be.a(\"string\").and.not.be.empty; pm.environment.set(\"customerAuthSessionId\", json.data.authSessionId); });",
+                  "  pm.test(\"channel is EMAIL\", () => { pm.expect(json.data.channel).to.eql(\"EMAIL\"); });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/customer/request-otp",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "customer",
+                "request-otp"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{customerEmail}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Resend customer code (200 or expected 429 during cooldown)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Resend customer OTP: expected status 200/429\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200,429]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/customer/resend-otp",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "customer",
+                "resend-otp"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"authSessionId\": \"{{customerAuthSessionId}}\",\n  \"email\": \"{{customerEmail}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Immediate resend is rate-limited. A 429 is expected if the 60-second cooldown is active."
+          },
+          "response": []
+        },
+        {
+          "name": "Verify customer code - wrong code (expected 400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Customer wrong OTP: expected status 400\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([400]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "if (json && json.code) pm.test(\"error code is BAD_REQUEST\", () => pm.expect(json.code).to.eql(\"BAD_REQUEST\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/customer/verify-otp",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "customer",
+                "verify-otp"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"authSessionId\": \"{{customerAuthSessionId}}\",\n  \"email\": \"{{customerEmail}}\",\n  \"otp\": \"000000\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Verify customer code - valid dev code",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Customer valid OTP: expected status 200/201\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200,201]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "if (json && json.data) {",
+                  "  const d = json.data;",
+                  "  if (d.tokens && d.tokens.accessToken) pm.environment.set(\"customerAccessToken\", d.tokens.accessToken);",
+                  "  if (d.tokens && d.tokens.refreshToken) pm.environment.set(\"customerRefreshToken\", d.tokens.refreshToken);",
+                  "  if (d.user && d.user.id) pm.environment.set(\"customerUserId\", d.user.id);",
+                  "  if (d.user && d.user.role) pm.environment.set(\"customerRole\", d.user.role);",
+                  "}",
+                  "if (json && json.data) {",
+                  "  pm.test(\"role is CUSTOMER\", () => pm.expect(json.data.user.role).to.eql(\"CUSTOMER\"));",
+                  "  pm.test(\"customer token saved\", () => pm.expect(pm.environment.get(\"customerAccessToken\")).to.be.a(\"string\").and.not.be.empty);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/customer/verify-otp",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "customer",
+                "verify-otp"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"authSessionId\": \"{{customerAuthSessionId}}\",\n  \"email\": \"{{customerEmail}}\",\n  \"otp\": \"{{otp}}\",\n  \"includeRefreshToken\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Customer profile with access token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Customer profile: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "if (json && json.data && json.data.user) pm.test(\"profile role is CUSTOMER\", () => pm.expect(json.data.user.role).to.eql(\"CUSTOMER\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerAccessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/profile/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profile",
+                "me"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "02 - Password Logins and Role Boundaries",
+      "description": "Driver, Operator, and Admin password logins. Customers cannot use password login. Pending Driver/Operator accounts may sign in to complete onboarding by design.",
+      "item": [
+        {
+          "name": "Driver login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Driver login: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "if (json && json.data) {",
+                  "  const d = json.data;",
+                  "  if (d.tokens && d.tokens.accessToken) pm.environment.set(\"driverAccessToken\", d.tokens.accessToken);",
+                  "  if (d.tokens && d.tokens.refreshToken) pm.environment.set(\"driverRefreshToken\", d.tokens.refreshToken);",
+                  "  if (d.user && d.user.id) pm.environment.set(\"driverUserId\", d.user.id);",
+                  "  if (d.user && d.user.role) pm.environment.set(\"driverRole\", d.user.role);",
+                  "}",
+                  "if (json && json.data) pm.test(\"role returned\", () => pm.expect(json.data.user.role).to.be.a(\"string\").and.not.be.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/driver/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "driver",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{driverEmail}}\",\n  \"password\": \"{{driverPassword}}\",\n  \"includeRefreshToken\": true,\n  \"rememberMe\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Driver profile with access token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Driver profile: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{driverAccessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/profile/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profile",
+                "me"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Operator login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Operator login: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "if (json && json.data) {",
+                  "  const d = json.data;",
+                  "  if (d.tokens && d.tokens.accessToken) pm.environment.set(\"operatorAccessToken\", d.tokens.accessToken);",
+                  "  if (d.tokens && d.tokens.refreshToken) pm.environment.set(\"operatorRefreshToken\", d.tokens.refreshToken);",
+                  "  if (d.user && d.user.id) pm.environment.set(\"operatorUserId\", d.user.id);",
+                  "  if (d.user && d.user.role) pm.environment.set(\"operatorRole\", d.user.role);",
+                  "}",
+                  "if (json && json.data) pm.test(\"role returned\", () => pm.expect(json.data.user.role).to.be.a(\"string\").and.not.be.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/operator/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "operator",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{operatorEmail}}\",\n  \"password\": \"{{operatorPassword}}\",\n  \"includeRefreshToken\": true,\n  \"rememberMe\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Operator profile with access token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Operator profile: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{operatorAccessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/profile/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profile",
+                "me"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Admin login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Admin login: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "if (json && json.data) {",
+                  "  const d = json.data;",
+                  "  if (d.tokens && d.tokens.accessToken) pm.environment.set(\"adminAccessToken\", d.tokens.accessToken);",
+                  "  if (d.tokens && d.tokens.refreshToken) pm.environment.set(\"adminRefreshToken\", d.tokens.refreshToken);",
+                  "  if (d.user && d.user.id) pm.environment.set(\"adminUserId\", d.user.id);",
+                  "  if (d.user && d.user.role) pm.environment.set(\"adminRole\", d.user.role);",
+                  "}",
+                  "if (json && json.data) pm.test(\"role returned\", () => pm.expect(json.data.user.role).to.be.a(\"string\").and.not.be.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/admin/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "admin",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\",\n  \"includeRefreshToken\": true,\n  \"rememberMe\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Admin profile with access token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Admin profile: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminAccessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/profile/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profile",
+                "me"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Shared login with X-Auth-Portal: driver",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Shared driver login: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "if (json && json.data) {",
+                  "  const d = json.data;",
+                  "  if (d.tokens && d.tokens.accessToken) pm.environment.set(\"sharedDriverAccessToken\", d.tokens.accessToken);",
+                  "  if (d.tokens && d.tokens.refreshToken) pm.environment.set(\"sharedDriverRefreshToken\", d.tokens.refreshToken);",
+                  "  if (d.user && d.user.id) pm.environment.set(\"sharedDriverUserId\", d.user.id);",
+                  "  if (d.user && d.user.role) pm.environment.set(\"sharedDriverRole\", d.user.role);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Auth-Portal",
+                "value": "driver"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{driverEmail}}\",\n  \"password\": \"{{driverPassword}}\",\n  \"includeRefreshToken\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Shared login missing X-Auth-Portal (expected 400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Missing portal: expected status 400\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([400]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "if (json && json.code) pm.test(\"AUTH_PORTAL_REQUIRED\", () => pm.expect(json.code).to.eql(\"AUTH_PORTAL_REQUIRED\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{driverEmail}}\",\n  \"password\": \"{{driverPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Invalid credentials (expected 401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Invalid credentials: expected status 401\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([401]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/driver/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "driver",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{driverEmail}}\",\n  \"password\": \"WrongPassword!123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Customer attempting admin login (expected 403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Customer admin login: expected status 403\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([403]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/admin/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "admin",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{customerEmail}}\",\n  \"password\": \"Customer@123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Pending Driver login (expected 200 by onboarding policy)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Pending Driver login (expected 200 by onboarding policy): expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "if (json && json.data) {",
+                  "  const d = json.data;",
+                  "  if (d.tokens && d.tokens.accessToken) pm.environment.set(\"pendingDriverAccessToken\", d.tokens.accessToken);",
+                  "  if (d.tokens && d.tokens.refreshToken) pm.environment.set(\"pendingDriverRefreshToken\", d.tokens.refreshToken);",
+                  "  if (d.user && d.user.id) pm.environment.set(\"pendingDriverUserId\", d.user.id);",
+                  "  if (d.user && d.user.role) pm.environment.set(\"pendingDriverRole\", d.user.role);",
+                  "}",
+                  "if (json && json.data) pm.test(\"role returned\", () => pm.expect(json.data.user.role).to.be.a(\"string\").and.not.be.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/driver/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "driver",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{pendingDriverEmail}}\",\n  \"password\": \"{{driverPassword}}\",\n  \"includeRefreshToken\": true,\n  \"rememberMe\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Pending Operator login (expected 200 by onboarding policy)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Pending Operator login (expected 200 by onboarding policy): expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "if (json && json.data) {",
+                  "  const d = json.data;",
+                  "  if (d.tokens && d.tokens.accessToken) pm.environment.set(\"pendingOperatorAccessToken\", d.tokens.accessToken);",
+                  "  if (d.tokens && d.tokens.refreshToken) pm.environment.set(\"pendingOperatorRefreshToken\", d.tokens.refreshToken);",
+                  "  if (d.user && d.user.id) pm.environment.set(\"pendingOperatorUserId\", d.user.id);",
+                  "  if (d.user && d.user.role) pm.environment.set(\"pendingOperatorRole\", d.user.role);",
+                  "}",
+                  "if (json && json.data) pm.test(\"role returned\", () => pm.expect(json.data.user.role).to.be.a(\"string\").and.not.be.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/operator/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "operator",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{pendingOperatorEmail}}\",\n  \"password\": \"{{pendingOperatorPassword}}\",\n  \"includeRefreshToken\": true,\n  \"rememberMe\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Login form-encoded body is rejected (expected 415)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Form-encoded login: expected status 415\", () => { pm.expect(pm.response.code).to.eql(415); });",
+                  "if (json && json.code) console.log(\"Server code: \" + json.code);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Auth-Portal",
+                "value": "driver"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "email",
+                  "value": "{{driverEmail}}",
+                  "type": "text"
+                },
+                {
+                  "key": "password",
+                  "value": "{{driverPassword}}",
+                  "type": "text"
+                }
+              ]
+            },
+            "description": "Auth routes accept JSON only; form bodies must be rejected with 415."
+          },
+          "response": []
+        },
+        {
+          "name": "Protected auth endpoint without token (expected 401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"No-token sessions: expected status 401\", () => { pm.expect(pm.response.code).to.eql(401); });",
+                  "if (json && json.code) console.log(\"Server code: \" + json.code);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/sessions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "sessions"
+              ]
+            },
+            "description": "Missing Bearer token must be rejected."
+          },
+          "response": []
+        },
+        {
+          "name": "Refresh with invalid token (expected 401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Invalid refresh: expected status 401\", () => { pm.expect(pm.response.code).to.eql(401); });",
+                  "if (json && json.code) console.log(\"Server code: \" + json.code);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/refresh-token",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "refresh-token"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"not-a-real-refresh-token\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Invalid refresh token must be rejected."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "03 - Signup, OTP and Admin Invitation",
+      "description": "Creates disposable test accounts. Driver/Operator signup uses a RANDOM email OTP, not 123456. Run the send-code request, read the OTP from the inbox (or local mail capture), set driverSignupOtp/operatorSignupOtp, then run the verify request. Admin set-password requires the invite token from the invitation email or server log.",
+      "item": [
+        {
+          "name": "Driver signup - send code",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get(\"newDriverEmail\")) { pm.environment.set(\"newDriverEmail\", \"driver.audit\" + '.' + Date.now() + '@deligo.test'); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Driver signup: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "if (json && json.data && json.data.authSessionId) pm.environment.set(\"driverSignupSessionId\", json.data.authSessionId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/driver/signup",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "driver",
+                "signup"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{newDriverEmail}}\",\n  \"password\": \"{{newDriverPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Driver signup - resend code (200 or 429)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Driver signup resend: expected status 200/429\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200,429]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/driver/resend-otp",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "driver",
+                "resend-otp"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"authSessionId\": \"{{driverSignupSessionId}}\",\n  \"email\": \"{{newDriverEmail}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Driver signup - verify code",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get(\"driverSignupOtp\")) {",
+                  "  console.log(\"SKIP: set driverSignupOtp to the code delivered to the signup inbox\");",
+                  "} else {",
+                  "  let json = null;",
+                  "  try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "  pm.test(\"Driver signup verify: expected status 201\", () => {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([201]);",
+                  "  });",
+                  "  if (json && json.success === true) {",
+                  "    pm.test(\"success envelope\", () => {",
+                  "      pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "      pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "    });",
+                  "  }",
+                  "  if (json && json.data) {",
+                  "    const d = json.data;",
+                  "    if (d.tokens && d.tokens.accessToken) pm.environment.set(\"newDriverAccessToken\", d.tokens.accessToken);",
+                  "    if (d.tokens && d.tokens.refreshToken) pm.environment.set(\"newDriverRefreshToken\", d.tokens.refreshToken);",
+                  "    if (d.user && d.user.id) pm.environment.set(\"newDriverUserId\", d.user.id);",
+                  "    if (d.user && d.user.role) pm.environment.set(\"newDriverRole\", d.user.role);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/driver/verify-otp",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "driver",
+                "verify-otp"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"authSessionId\": \"{{driverSignupSessionId}}\",\n  \"email\": \"{{newDriverEmail}}\",\n  \"otp\": \"{{driverSignupOtp}}\",\n  \"includeRefreshToken\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Driver/Operator signup uses a random email OTP, not 123456. Check the recipient inbox and set driverSignupOtp before running."
+          },
+          "response": []
+        },
+        {
+          "name": "Operator signup - send code",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get(\"newOperatorEmail\")) { pm.environment.set(\"newOperatorEmail\", \"operator.audit\" + '.' + Date.now() + '@deligo.test'); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Operator signup: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "if (json && json.data && json.data.authSessionId) pm.environment.set(\"operatorSignupSessionId\", json.data.authSessionId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/operator/signup",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "operator",
+                "signup"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{newOperatorEmail}}\",\n  \"password\": \"{{newOperatorPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Operator signup - verify code",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get(\"operatorSignupOtp\")) {",
+                  "  console.log(\"SKIP: set operatorSignupOtp to the code delivered to the signup inbox\");",
+                  "} else {",
+                  "  let json = null;",
+                  "  try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "  pm.test(\"Operator signup verify: expected status 201\", () => {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([201]);",
+                  "  });",
+                  "  if (json && json.success === true) {",
+                  "    pm.test(\"success envelope\", () => {",
+                  "      pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "      pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "    });",
+                  "  }",
+                  "  if (json && json.data) {",
+                  "    const d = json.data;",
+                  "    if (d.tokens && d.tokens.accessToken) pm.environment.set(\"newOperatorAccessToken\", d.tokens.accessToken);",
+                  "    if (d.tokens && d.tokens.refreshToken) pm.environment.set(\"newOperatorRefreshToken\", d.tokens.refreshToken);",
+                  "    if (d.user && d.user.id) pm.environment.set(\"newOperatorUserId\", d.user.id);",
+                  "    if (d.user && d.user.role) pm.environment.set(\"newOperatorRole\", d.user.role);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/operator/verify-otp",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "operator",
+                "verify-otp"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"authSessionId\": \"{{operatorSignupSessionId}}\",\n  \"email\": \"{{newOperatorEmail}}\",\n  \"otp\": \"{{operatorSignupOtp}}\",\n  \"includeRefreshToken\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Driver/Operator signup uses a random email OTP, not 123456. Check the recipient inbox and set operatorSignupOtp before running."
+          },
+          "response": []
+        },
+        {
+          "name": "Deprecated fleet-manager signup alias",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get(\"newAliasEmail\")) { pm.environment.set(\"newAliasEmail\", \"alias.audit\" + '.' + Date.now() + '@deligo.test'); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Fleet manager signup alias: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "pm.test(\"Deprecation header is present\", () => pm.expect(pm.response.headers.get(\"Deprecation\")).to.eql(\"true\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/fleet-manager/signup",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "fleet-manager",
+                "signup"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{newAliasEmail}}\",\n  \"password\": \"{{newOperatorPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Admin create (requires SUPER_ADMIN token)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get(\"newAdminEmail\")) { pm.environment.set(\"newAdminEmail\", \"admin.audit\" + '.' + Date.now() + '@deligo.test'); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Admin create: expected status 201\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([201]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "if (json && json.data && json.data.user) pm.test(\"created admin is PENDING_VERIFICATION\", () => pm.expect(json.data.user.status).to.eql(\"PENDING_VERIFICATION\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminAccessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/admin/create",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "admin",
+                "create"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Audit\",\n  \"lastName\": \"Admin\",\n  \"email\": \"{{newAdminEmail}}\",\n  \"role\": \"ADMIN\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Admin resend invitation",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Admin resend invite: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/admin/resend-invite",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "admin",
+                "resend-invite"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{newAdminEmail}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Admin set password (set adminInviteToken first)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get(\"adminInviteToken\")) { console.log(\"SKIP: adminInviteToken is empty\"); } else {",
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Admin set password: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/admin/set-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "admin",
+                "set-password"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{adminInviteToken}}\",\n  \"password\": \"{{newAdminPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Requires the raw token from the admin invitation e-mail. Set adminInviteToken in the environment before running."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "04 - Password Recovery",
+      "description": "Uses the disposable driver created in folder 03. Password-reset OTPs are RANDOM, not 123456; read the inbox (or local mail capture) and set driverResetOtp/sharedResetOtp before each reset request. Respect the 60-second cooldown between recovery requests.",
+      "item": [
+        {
+          "name": "Driver forgot password",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Driver forgot password: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "if (json && json.data && json.data.result) pm.environment.set(\"driverResetSessionId\", json.data.result.resetSessionId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/driver/forget-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "driver",
+                "forget-password"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{newDriverEmail}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Sends a random reset OTP to newDriverEmail. Read the inbox and set driverResetOtp before the reset request."
+          },
+          "response": []
+        },
+        {
+          "name": "Driver reset password",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Driver reset password: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/driver/reset-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "driver",
+                "reset-password"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"resetSessionId\": \"{{driverResetSessionId}}\",\n  \"otp\": \"{{driverResetOtp}}\",\n  \"password\": \"{{resetDriverPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Driver login after reset",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Driver login: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "if (json && json.data) {",
+                  "  const d = json.data;",
+                  "  if (d.tokens && d.tokens.accessToken) pm.environment.set(\"newDriverAccessToken\", d.tokens.accessToken);",
+                  "  if (d.tokens && d.tokens.refreshToken) pm.environment.set(\"newDriverRefreshToken\", d.tokens.refreshToken);",
+                  "  if (d.user && d.user.id) pm.environment.set(\"newDriverUserId\", d.user.id);",
+                  "  if (d.user && d.user.role) pm.environment.set(\"newDriverRole\", d.user.role);",
+                  "}",
+                  "if (json && json.data) pm.test(\"role returned\", () => pm.expect(json.data.user.role).to.be.a(\"string\").and.not.be.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/driver/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "driver",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{newDriverEmail}}\",\n  \"password\": \"{{resetDriverPassword}}\",\n  \"includeRefreshToken\": true,\n  \"rememberMe\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Verifies the new password by logging in again."
+          },
+          "response": []
+        },
+        {
+          "name": "Shared forgot password with X-Auth-Portal: driver",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Shared forgot password: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "if (json && json.data && json.data.result) pm.environment.set(\"sharedResetSessionId\", json.data.result.resetSessionId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Auth-Portal",
+                "value": "driver"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/forgot-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "forgot-password"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{newDriverEmail}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Sends a new random reset OTP. Read the inbox and set sharedResetOtp before the shared reset request."
+          },
+          "response": []
+        },
+        {
+          "name": "Shared reset password with X-Auth-Portal: driver",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Shared reset password: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Auth-Portal",
+                "value": "driver"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/reset-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "reset-password"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"resetSessionId\": \"{{sharedResetSessionId}}\",\n  \"otp\": \"{{sharedResetOtp}}\",\n  \"password\": \"{{newDriverPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Driver login after shared reset",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Driver login: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "if (json && json.data) {",
+                  "  const d = json.data;",
+                  "  if (d.tokens && d.tokens.accessToken) pm.environment.set(\"newDriverAccessToken\", d.tokens.accessToken);",
+                  "  if (d.tokens && d.tokens.refreshToken) pm.environment.set(\"newDriverRefreshToken\", d.tokens.refreshToken);",
+                  "  if (d.user && d.user.id) pm.environment.set(\"newDriverUserId\", d.user.id);",
+                  "  if (d.user && d.user.role) pm.environment.set(\"newDriverRole\", d.user.role);",
+                  "}",
+                  "if (json && json.data) pm.test(\"role returned\", () => pm.expect(json.data.user.role).to.be.a(\"string\").and.not.be.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/driver/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "driver",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{newDriverEmail}}\",\n  \"password\": \"{{newDriverPassword}}\",\n  \"includeRefreshToken\": true,\n  \"rememberMe\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Verifies the new password by logging in again."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "05 - Sessions, Refresh and Logout",
+      "description": "Run after driver login. Refresh rotates the refresh token. Logout-all revokes all sessions and is intentionally last.",
+      "item": [
+        {
+          "name": "List my active sessions",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"List sessions: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "if (json && json.data && Array.isArray(json.data.sessions)) {",
+                  "  const other = json.data.sessions.find((s) => !s.isCurrent) || json.data.sessions[0];",
+                  "  if (other && other.id) pm.environment.set(\"sessionId\", other.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{driverAccessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/sessions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "sessions"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Refresh access token (body token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Refresh token: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "if (json && json.data) {",
+                  "  const d = json.data;",
+                  "  if (d.tokens && d.tokens.accessToken) pm.environment.set(\"driverAccessToken\", d.tokens.accessToken);",
+                  "  if (d.tokens && d.tokens.refreshToken) pm.environment.set(\"driverRefreshToken\", d.tokens.refreshToken);",
+                  "  if (d.user && d.user.id) pm.environment.set(\"driverUserId\", d.user.id);",
+                  "  if (d.user && d.user.role) pm.environment.set(\"driverRole\", d.user.role);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Auth-Portal",
+                "value": "driver"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/refresh-token",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "refresh-token"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{driverRefreshToken}}\",\n  \"includeRefreshToken\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Revoke one of my sessions",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Revoke session: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{driverAccessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/sessions/{{sessionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "sessions",
+                "{{sessionId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Change password (disposable driver)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get(\"newDriverAccessToken\")) {",
+                  "  console.log(\"SKIP: run folder 03/04 with signupOtp first\");",
+                  "} else {",
+                  "  let json = null;",
+                  "  try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "  pm.test(\"Change password: expected status 200\", () => {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "  });",
+                  "  if (json && json.success === true) {",
+                  "    pm.test(\"success envelope\", () => {",
+                  "      pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "      pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "    });",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{newDriverAccessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/change-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "change-password"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"currentPassword\": \"{{newDriverPassword}}\",\n  \"newPassword\": \"{{changedDriverPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Requires the disposable driver from folder 03. Changes its password to resetDriverPassword."
+          },
+          "response": []
+        },
+        {
+          "name": "Logout current session",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Logout: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Auth-Portal",
+                "value": "driver"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "logout"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{driverRefreshToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Logout all sessions",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"Logout all sessions: expected status 200\", () => { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                  "if (json && json.success === true) { pm.test(\"success envelope\", () => { pm.expect(json.statusCode).to.eql(pm.response.code); pm.expect(json.message).to.be.a(\"string\").and.not.be.empty; }); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminAccessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/logout-all",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "logout-all"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "06 - Social Authentication",
+      "description": "Invalid-token cases are safe and run immediately. Successful social login requires a real provider token; put it in the environment or leave it empty to skip the assertion.",
+      "item": [
+        {
+          "name": "google invalid token (expected 401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"google invalid: expected status 401\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([401]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/google",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "google"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"idToken\": \"invalid.fake.token\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "google valid token (optional)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get(\"googleIdToken\")) { console.log(\"SKIP: googleIdToken is empty\"); } else {",
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"google valid: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/google",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "google"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"idToken\": \"{{googleIdToken}}\",\n  \"preferredLanguage\": \"EN\",\n  \"rememberMe\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Requires a real google token in the environment variable googleIdToken."
+          },
+          "response": []
+        },
+        {
+          "name": "facebook invalid token (expected 401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"facebook invalid: expected status 401\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([401]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/facebook",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "facebook"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"accessToken\": \"invalid\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "facebook valid token (optional)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get(\"facebookAccessToken\")) { console.log(\"SKIP: facebookAccessToken is empty\"); } else {",
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"facebook valid: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/facebook",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "facebook"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"accessToken\": \"{{facebookAccessToken}}\",\n  \"preferredLanguage\": \"EN\",\n  \"rememberMe\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Requires a real facebook token in the environment variable facebookAccessToken."
+          },
+          "response": []
+        },
+        {
+          "name": "apple invalid token (expected 401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"apple invalid: expected status 401\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([401]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/apple",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "apple"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"idToken\": \"invalid.fake.token\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "apple valid token (optional)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get(\"appleIdToken\")) { console.log(\"SKIP: appleIdToken is empty\"); } else {",
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { /* not JSON */ }",
+                  "pm.test(\"apple valid: expected status 200\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "if (json && json.success === true) {",
+                  "  pm.test(\"success envelope\", () => {",
+                  "    pm.expect(json.statusCode).to.eql(pm.response.code);",
+                  "    pm.expect(json.message).to.be.a(\"string\").and.not.be.empty;",
+                  "  });",
+                  "}",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/apple",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "apple"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"idToken\": \"{{appleIdToken}}\",\n  \"preferredLanguage\": \"EN\",\n  \"rememberMe\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Requires a real apple token in the environment variable appleIdToken."
+          },
+          "response": []
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:5000/api/v1"
+    },
+    {
+      "key": "serverUrl",
+      "value": "http://localhost:5000"
+    }
+  ]
+}
